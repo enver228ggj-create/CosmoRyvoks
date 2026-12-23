@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#10172b">
+<title>Космо-рывок</title>
+<style>
+:root{color-scheme:dark;--bg:#10172b;--panel:#1b2743;--cyan:#62e8ff;--pink:#ff6ba6;--gold:#ffd76a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);font-family:system-ui,-apple-system,Segoe UI,sans-serif;touch-action:none;overscroll-behavior:none}
+body{display:flex;align-items:center;justify-content:center;color:white}
+#game{position:relative;width:100vw;height:100dvh;max-width:520px;overflow:hidden;background:radial-gradient(ellipse at 50% 20%,#263c68 0%,#111a31 55%,#090f20 100%)}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+.hud{position:absolute;inset:env(safe-area-inset-top) 0 auto;display:flex;justify-content:space-between;padding:14px 16px;pointer-events:none;z-index:2}
+.pill{background:#101a31cc;border:1px solid #ffffff20;border-radius:16px;padding:8px 13px;font-weight:800;font-size:15px;box-shadow:0 6px 20px #0003}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:#081020a8;z-index:5}
+.card{width:min(100%,360px);padding:26px 22px;border-radius:26px;text-align:center;background:linear-gradient(160deg,#25385e,#17233e);border:1px solid #ffffff25;box-shadow:0 20px 70px #0008}
+h1{font-size:32px;line-height:1.05;margin:0 0 10px;letter-spacing:-1px}
+.sub{color:#c6d5f3;line-height:1.45;margin:0 0 20px;font-size:15px}
+button{border:0;border-radius:17px;padding:15px 24px;font:800 17px system-ui;color:#082033;background:linear-gradient(135deg,#83f2ff,#4ac9f5);width:100%;box-shadow:0 7px 0 #258ab2;touch-action:manipulation}
+button:active{transform:translateY(3px);box-shadow:0 4px 0 #258ab2}
+.small{font-size:12px;color:#aabbdc;margin-top:15px}
+#desktop{display:none;position:absolute;inset:0;z-index:10;background:#10172b;align-items:center;justify-content:center;text-align:center;padding:30px}
+#desktop .card{max-width:340px}
+</style>
+</head>
+<body>
+<div id="game">
+ <canvas id="c"></canvas>
+ <div class="hud"><div class="pill">⭐ <span id="score">0</span></div><div class="pill">❤️ <span id="lives">3</span></div><div class="pill">🏆 <span id="best">0</span></div></div>
+ <div id="overlay"><div class="card">
+   <h1 id="title">КОСМО-РЫВОК</h1>
+   <p class="sub" id="desc">Лови золотые звёзды и уворачивайся от метеоритов. Просто веди кораблик пальцем по экрану.</p>
+   <button id="start">НАЧАТЬ ИГРУ</button>
+   <div class="small">Игра создана для вертикального экрана телефона</div>
+ </div></div>
+ <div id="desktop"><div class="card"><h1>📱 Только для телефона</h1><p class="sub">Открой эту игру на смартфоне в вертикальном режиме.</p></div></div>
+</div>
+<script>
+(()=>{
+const game=document.getElementById('game'), canvas=document.getElementById('c'), ctx=canvas.getContext('2d',{alpha:false});
+const scoreEl=document.getElementById('score'), livesEl=document.getElementById('lives'), bestEl=document.getElementById('best');
+const overlay=document.getElementById('overlay'), titleEl=document.getElementById('title'), descEl=document.getElementById('desc'), startBtn=document.getElementById('start');
+const desktop=document.getElementById('desktop');
+const mobile=matchMedia('(pointer:coarse)').matches || ('ontouchstart' in window);
+if(!mobile){desktop.style.display='flex';overlay.style.display='none';return;}
+let w=0,h=0,dpr=1, running=false,last=0,score=0,lives=3,best=0,spawn=0,elapsed=0,invuln=0;
+try{best=Number(localStorage.getItem('cosmoDashBest')||0)}catch(e){}
+bestEl.textContent=best;
+let player={x:0,y:0,targetX:0,targetY:0,r:17};
+let objects=[],stars=[],particles=[];
+function resize(){
+ const r=game.getBoundingClientRect();w=r.width;h=r.height;dpr=Math.min(window.devicePixelRatio||1,1.5);
+ canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
+ player.x=player.targetX=w/2;player.y=player.targetY=h*.78;
+}
+window.addEventListener('resize',resize,{passive:true});resize();
+function rand(a,b){return a+Math.random()*(b-a)}
+function burst(x,y,color,n=8){for(let i=0;i<n;i++)particles.push({x,y,vx:rand(-120,120),vy:rand(-150,100),life:rand(.25,.55),max:.55,color});}
+function reset(){score=0;lives=3;elapsed=0;spawn=.4;invuln=1.5;objects=[];particles=[];player.x=player.targetX=w/2;player.y=player.targetY=h*.78;updateHud();}
+function updateHud(){scoreEl.textContent=score;livesEl.textContent=lives;bestEl.textContent=best;}
+function endGame(){
+ running=false;titleEl.textContent='ИГРА ОКОНЧЕНА';descEl.textContent=`Ты собрал(а) ${score} ⭐. Попробуешь побить рекорд?`;startBtn.textContent='ИГРАТЬ ЕЩЁ';overlay.style.display='flex';
+}
+function start(){reset();overlay.style.display='none';running=true;last=performance.now();requestAnimationFrame(loop);}
+startBtn.addEventListener('click',start);
+function point(e){const r=canvas.getBoundingClientRect();player.targetX=Math.max(22,Math.min(w-22,e.clientX-r.left));player.targetY=Math.max(h*.18,Math.min(h-35,e.clientY-r.top));}
+canvas.addEventListener('pointerdown',e=>{point(e);canvas.setPointerCapture?.(e.pointerId);});
+canvas.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType==='touch')point(e);});
+canvas.addEventListener('pointerup',e=>point(e));
+function drawBackground(dt){
+ ctx.fillStyle='#0c1428';ctx.fillRect(0,0,w,h);
+ // Stable, lightweight starfield
+ for(const s of stars){s.y+=s.v*dt;if(s.y>h){s.y=0;s.x=Math.random()*w;}ctx.globalAlpha=s.a;ctx.fillStyle='#d9edff';ctx.fillRect(s.x,s.y,s.size,s.size);}
+ ctx.globalAlpha=1;
+}
+for(let i=0;i<55;i++)stars.push({x:Math.random()*w,y:Math.random()*h,v:rand(12,48),a:rand(.2,.8),size:Math.random()<.15?2:1});
+function ship(){
+ ctx.save();ctx.translate(player.x,player.y);
+ ctx.shadowColor='#65eaff';ctx.shadowBlur=18;
+ ctx.fillStyle='#6beaff';ctx.beginPath();ctx.moveTo(0,-22);ctx.lineTo(16,16);ctx.lineTo(0,9);ctx.lineTo(-16,16);ctx.closePath();ctx.fill();
+ ctx.shadowBlur=0;ctx.fillStyle='#fff';ctx.beginPath();ctx.ellipse(0,-3,4,7,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle='#ffb75c';ctx.beginPath();ctx.moveTo(-6,15);ctx.lineTo(0,rand(22,30));ctx.lineTo(6,15);ctx.fill();ctx.restore();
+}
+function loop(now){
+ if(!running)return;
+ const dt=Math.min((now-last)/1000,.033);last=now;elapsed+=dt;spawn-=dt;invuln=Math.max(0,invuln-dt);
+ drawBackground(dt);
+ const smooth=Math.min(1,dt*11);player.x+=(player.targetX-player.x)*smooth;player.y+=(player.targetY-player.y)*smooth;
+ const difficulty=1+Math.min(elapsed/55,1.4);
+ if(spawn<=0){const isStar=Math.random()<.58;objects.push({type:isStar?'star':'rock',x:rand(22,w-22),y:-28,r:isStar?11:rand(14,20),v:rand(170,245)*difficulty,rot:rand(0,6.2),spin:rand(-2,2)});spawn=rand(.48,.82)/difficulty;}
+ for(let i=objects.length-1;i>=0;i--){
+  const o=objects[i];o.y+=o.v*dt;o.rot+=o.spin*dt;
+  ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.rot);
+  if(o.type==='star'){
+   ctx.shadowColor='#ffd76a';ctx.shadowBlur=16;ctx.fillStyle='#ffd76a';ctx.beginPath();
+   for(let k=0;k<10;k++){const a=-Math.PI/2+k*Math.PI/5,rr=k%2?o.r*.45:o.r;ctx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);}
+   ctx.closePath();ctx.fill();
+  }else{
+   ctx.shadowColor='#ff668b';ctx.shadowBlur=10;ctx.fillStyle='#b85b78';ctx.beginPath();
+   for(let k=0;k<8;k++){const a=k*Math.PI/4,rr=o.r*(k%2?.78:1);ctx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);}
+   ctx.closePath();ctx.fill();ctx.fillStyle='#f6a0a9';ctx.fillRect(-4,-3,5,3);
+  }
+  ctx.restore();
+  const dx=o.x-player.x,dy=o.y-player.y,hit=o.r+player.r-4;
+  if(dx*dx+dy*dy<hit*hit){
+   objects.splice(i,1);
+   if(o.type==='star'){score++;burst(o.x,o.y,'#ffd76a',7);if(score>best){best=score;try{localStorage.setItem('cosmoDashBest',best)}catch(e){}}}
+   else if(invuln<=0){lives--;invuln=1.1;burst(player.x,player.y,'#ff6ba6',14);if(lives<=0){updateHud();endGame();return;}}
+   updateHud();continue;
+  }
+  if(o.y>h+35)objects.splice(i,1);
+ }
+ for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=180*dt;if(p.life<=0){particles.splice(i,1);continue;}ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();}
+ ctx.globalAlpha=1;
+ if(invuln<=0||Math.floor(now/100)%2===0)ship();
+ requestAnimationFrame(loop);
+}
+})();
+</script>
+</div>
+</body>
+</html>
